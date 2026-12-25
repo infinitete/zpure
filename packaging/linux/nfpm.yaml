@@ -1,0 +1,60 @@
+name: zpurge
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+release: "1"
+section: utils
+maintainer: Zpurge
+description: Desktop disk usage monitor and cleanup review
+license: LicenseRef-Unspecified
+
+contents:
+  - src: zpurge
+    dst: /usr/bin/zpurge
+    file_info:
+      mode: 0755
+  - src: zpurge.desktop
+    dst: /usr/share/applications/zpurge.desktop
+  - src: zpurge.png
+    dst: /usr/share/icons/hicolor/512x512/apps/zpurge.png
+  - src: LICENSE-LUCIDE
+    dst: /usr/share/licenses/zpurge/LICENSE-LUCIDE
+
+overrides:
+  deb:
+    depends:
+      - libc6 (>= ${GLIBC})
+      - libgcc-s1
+      - libxcb1
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+      - libwayland-client0
+      - libvulkan1
+      - libfontconfig1
+      - xdg-utils
+    recommends:
+      - fonts-noto-cjk
+      - xdg-desktop-portal
+  rpm:
+    # Use SONAMEs so the same RPM works with both DNF and Zypper.
+    depends:
+      - glibc >= ${GLIBC}
+      - libgcc_s.so.1()(64bit)
+      - libxcb.so.1()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libxkbcommon-x11.so.0()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libvulkan.so.1()(64bit)
+      - libfontconfig.so.1()(64bit)
+      - xdg-utils
+  archlinux:
+    depends:
+      - glibc>=${GLIBC}
+      - gcc-libs
+      - libxcb
+      - libxkbcommon
+      - libxkbcommon-x11
+      - wayland
+      - vulkan-icd-loader
+      - fontconfig
+      - xdg-utils

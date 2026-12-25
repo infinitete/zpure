@@ -1,0 +1,84 @@
+name: Installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build Linux packages and test the user installer
+        if: runner.os == 'Linux'
+        run: docker buildx build -f packaging/linux/Dockerfile --output target/dist .
+
+      - name: Check native package dependencies, startup and removal
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          packages="$PWD/target/dist:/packages:ro"
+          docker run --rm -v "$packages" debian:bookworm-slim sh -ec '
+            apt-get update
+            apt-get install -y --no-install-recommends /packages/*.deb
+            zpurge --version
+            apt-get remove -y zpurge
+            test ! -e /usr/bin/zpurge'
+          docker run --rm -v "$packages" rockylinux:9 sh -ec '
+            dnf -y --setopt=install_weak_deps=False install /packages/*.rpm
+            zpurge --version
+            rpm -e zpurge
+            test ! -e /usr/bin/zpurge'
+          docker run --rm -v "$packages" archlinux:base sh -ec '
+            pacman -Sy --noconfirm
+            pacman -U --noconfirm /packages/*.pkg.tar.zst
+            zpurge --version
+            pacman -R --noconfirm zpurge
+            test ! -e /usr/bin/zpurge'
+
+      - name: Prepare the universal macOS build
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          xcrun --sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Install NSIS
+        if: runner.os == 'Windows'
+        run: choco install nsis -y --no-progress
+
+      - uses: actions/setup-python@v6
+        if: runner.os != 'Linux'
+        with:
+          python-version: '3.13'
+
+      - name: Build the native installer
+        if: runner.os != 'Linux'
+        run: python packaging/package.py
+
+      - name: Test Windows installation and removal
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = (Get-Item target/dist/*-setup.exe).FullName
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\Zpurge'
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Zpurge.lnk'
+          if ((Start-Process $setup -ArgumentList '/S' -PassThru -Wait).ExitCode) { throw 'Install failed' }
+          if (!(Test-Path $shortcut)) { throw 'Missing Start menu shortcut' }
+          if ((Start-Process "$app\zpurge.exe" -ArgumentList '--version' -PassThru -Wait).ExitCode) { throw 'Launch failed' }
+          if ((Start-Process "$app\Uninstall.exe" -ArgumentList '/S' -PassThru -Wait).ExitCode) { throw 'Removal failed' }
+          if ((Test-Path "$app\zpurge.exe") -or (Test-Path $shortcut)) { throw 'Incomplete removal' }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zpurge-${{ matrix.os }}
+          path: target/dist/*
+          if-no-files-found: error
+          compression-level: 0

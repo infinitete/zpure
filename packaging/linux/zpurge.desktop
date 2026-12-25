@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Zpurge
+GenericName=Disk Usage Monitor
+GenericName[zh_CN]=磁盘空间管理
+Comment=Monitor disk space and review cleanup candidates
+Comment[zh_CN]=监测磁盘空间，审查可清理的文件
+Exec=zpurge
+Icon=zpurge
+Terminal=false
+Categories=System;Filesystem;
+Keywords=disk;storage;cleanup;
+Keywords[zh_CN]=磁盘;空间;清理;
+StartupWMClass=zpurge
