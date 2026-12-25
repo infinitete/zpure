@@ -1,4 +1,4 @@
-//! The GUI owns the state lock while open. A standalone watcher only holds it
+//! The GUI owns the state lock even in the tray. A standalone watcher only holds it
 //! for the duration of a check, so two processes never overwrite each other.
 use std::{
     fs::{self, File, TryLockError},
@@ -17,6 +17,8 @@ use crate::{
 
 pub struct StateLock(File);
 
+const REOPEN_REQUEST: &str = "reopen.request";
+
 impl Drop for StateLock {
     fn drop(&mut self) {
         // A concurrent fork can retain the same open file description until
@@ -25,28 +27,74 @@ impl Drop for StateLock {
     }
 }
 
-fn lock_state(config: &Path) -> Result<Option<StateLock>> {
+fn open_lock(config: &Path) -> Result<File> {
     fs::create_dir_all(config.parent().context("无法确定配置目录")?)?;
-    let lock = File::options()
+    Ok(File::options()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(config.with_extension("lock"))?;
+        .open(config.with_extension("lock"))?)
+}
+
+fn try_lock(lock: &File) -> Result<bool> {
     match lock.try_lock() {
-        Ok(()) => Ok(Some(StateLock(lock))),
-        Err(TryLockError::WouldBlock) => Ok(None),
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => Ok(false),
         Err(TryLockError::Error(e)) => Err(e.into()),
     }
 }
 
-pub fn acquire_for_window(config: &Path) -> Result<StateLock> {
-    for _ in 0..10 {
-        if let Some(lock) = lock_state(config)? {
-            return Ok(lock);
-        }
-        thread::sleep(Duration::from_millis(100));
+fn lock_state(config: &Path) -> Result<Option<StateLock>> {
+    let lock = open_lock(config)?;
+    Ok(try_lock(&lock)?.then(|| StateLock(lock)))
+}
+
+/// A second launch asks the running desktop to show its existing workspace.
+/// Keep retrying the lock in case only a standalone guard check is in progress.
+pub fn acquire_for_window(config: &Path) -> Result<Option<StateLock>> {
+    let lock = open_lock(config)?;
+    if try_lock(&lock)? {
+        return Ok(Some(StateLock(lock)));
     }
-    bail!("Zpurge 正在运行，请切换到已打开的窗口")
+    let request = config.with_file_name(REOPEN_REQUEST);
+    match fs::create_dir(&request) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error).context("无法唤起 Zpurge，请从系统托盘打开"),
+    }
+    for _ in 0..20 {
+        thread::sleep(Duration::from_millis(100));
+        if !request.try_exists()? {
+            return Ok(None);
+        }
+        if try_lock(&lock)? {
+            take_reopen_request(config);
+            return Ok(Some(StateLock(lock)));
+        }
+    }
+    bail!("Zpurge 正在运行，请从系统托盘或任务栏打开")
+}
+
+pub fn take_reopen_request(config: &Path) -> bool {
+    // Only an empty directory can be consumed. A file or a populated
+    // directory at the same path is left intact without a check/remove race.
+    fs::remove_dir(config.with_file_name(REOPEN_REQUEST)).is_ok()
+}
+
+pub fn status_label(enabled: bool) -> &'static str {
+    if enabled {
+        "守护中"
+    } else {
+        "守护已暂停"
+    }
+}
+
+pub fn toggle_label(enabled: bool) -> &'static str {
+    if enabled {
+        "暂停守护"
+    } else {
+        "开启守护"
+    }
 }
 
 pub fn notify(body: &str) -> Result<()> {
@@ -125,11 +173,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reopen_request_never_removes_files_or_directory_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("state.json");
+        let request = dir.path().join(REOPEN_REQUEST);
+        fs::write(&request, "keep").unwrap();
+        assert!(!take_reopen_request(&config));
+        assert_eq!(fs::read_to_string(&request).unwrap(), "keep");
+        fs::remove_file(&request).unwrap();
+        fs::create_dir(&request).unwrap();
+        fs::write(request.join("file"), "keep").unwrap();
+        assert!(!take_reopen_request(&config));
+        assert_eq!(fs::read_to_string(request.join("file")).unwrap(), "keep");
+    }
+
+    #[test]
+    fn second_launch_reopens_the_existing_workspace_without_taking_its_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("state.json");
+        let _owner = acquire_for_window(&config).unwrap().unwrap();
+        thread::scope(|scope| {
+            let launch = scope.spawn(|| acquire_for_window(&config));
+            while !launch.is_finished() && !take_reopen_request(&config) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(launch.join().unwrap().unwrap().is_none());
+        });
+        assert!(!take_reopen_request(&config));
+        assert!(lock_state(&config).unwrap().is_none());
+    }
+
+    #[test]
     #[cfg(unix)]
     fn releasing_lock_allows_reacquisition_while_a_duplicate_fd_exists() {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("state.json");
-        let lock = acquire_for_window(&config).unwrap();
+        let lock = acquire_for_window(&config).unwrap().unwrap();
         let _duplicate = lock.0.try_clone().unwrap();
         assert!(lock_state(&config).unwrap().is_none());
         drop(lock);
@@ -141,7 +220,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("state.json");
         let mut watcher = Watcher::default();
-        let lock = acquire_for_window(&config).unwrap();
+        let lock = acquire_for_window(&config).unwrap().unwrap();
         watcher
             .check(&config, || panic!("locked"), |_| panic!())
             .unwrap();

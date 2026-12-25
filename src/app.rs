@@ -1,3 +1,4 @@
+pub mod desktop;
 mod view;
 
 use std::{
@@ -21,7 +22,7 @@ use crate::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Page {
+pub(crate) enum Page {
     Home,
     Review,
     Guard,
@@ -30,19 +31,33 @@ enum Page {
     Settings,
 }
 
+impl Page {
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Home => "概览",
+            Self::Review => "清理审查",
+            Self::Guard => "空间守护",
+            Self::Performance => "性能与网速",
+            Self::Engines => "AI 引擎",
+            Self::Settings => "设置",
+        }
+    }
+}
+
 enum Job {
     Scan(Mode, Arc<Progress>),
     Analyze,
-    Clean,
+    Clean { quit_on_finish: bool },
 }
 
-pub struct Workspace {
+struct Workspace {
     home: PathBuf,
     config: PathBuf,
     state: State,
     page: Page,
     disk: Option<Disk>,
     checking: bool,
+    tray_available: bool,
     next_check: i64,
     report: Option<Report>,
     filter: Option<Group>,
@@ -55,7 +70,7 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn new(
+    fn new(
         home: PathBuf,
         config: PathBuf,
         state: State,
@@ -69,6 +84,7 @@ impl Workspace {
             page: Page::Home,
             disk: None,
             checking: false,
+            tray_available: false,
             next_check: 0,
             report: None,
             filter: None,
@@ -79,17 +95,25 @@ impl Workspace {
             stats: None,
             engines: Vec::new(),
         };
-        this.apply_theme(window, cx);
+        this.attach_window(window, cx);
+        cx.on_release(|this, _| this.cancel_scan()).detach();
+        this.check(false, cx);
+        Self::start_timer(cx);
+        this
+    }
+
+    fn attach_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Job::Clean { quit_on_finish }) = &mut self.job {
+            *quit_on_finish = false;
+        }
+        window.set_window_title("Zpurge");
+        self.apply_theme(window, cx);
         cx.observe_window_appearance(window, |this, window, cx| {
             if this.state.appearance == Appearance::System {
                 this.apply_theme(window, cx);
             }
         })
         .detach();
-        cx.on_release(|this, _| this.cancel_scan()).detach();
-        this.check(false, cx);
-        Self::start_timer(cx);
-        this
     }
 
     fn apply_theme(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -120,6 +144,9 @@ impl Workspace {
                     if this.state.guard && now() >= this.next_check {
                         this.check(true, cx);
                     }
+                    if cx.windows().is_empty() {
+                        return false;
+                    }
                     if (this.page == Page::Guard && this.state.guard)
                         || matches!(this.job, Some(Job::Scan(..)))
                     {
@@ -142,7 +169,7 @@ impl Workspace {
                     .await;
                 monitor = Some(next);
                 let _ = owner.update(cx, |this, cx| {
-                    if this.page == Page::Performance {
+                    if this.page == Page::Performance && !cx.windows().is_empty() {
                         this.stats = Some(stats);
                         cx.notify();
                     }
@@ -163,6 +190,18 @@ impl Workspace {
         if let Some(Job::Scan(_, progress)) = &self.job {
             progress.cancelled.store(true, Relaxed);
         }
+    }
+
+    fn toggle_guard(&mut self, cx: &mut Context<Self>) {
+        self.state.guard = !self.state.guard;
+        if self.state.guard {
+            self.check(true, cx);
+        }
+        self.save(cx);
+    }
+
+    fn stay_in_tray(&self) -> bool {
+        self.tray_available && self.state.close_to_tray
     }
 
     fn check(&mut self, log: bool, cx: &mut Context<Self>) {
@@ -389,7 +428,9 @@ impl Workspace {
         if self.job.is_some() {
             return;
         }
-        self.job = Some(Job::Clean);
+        self.job = Some(Job::Clean {
+            quit_on_finish: false,
+        });
         self.message = None;
         let home = self.home.clone();
         let protected = self.state.scan.protect.clone();
@@ -398,7 +439,12 @@ impl Workspace {
                 .background_spawn(async move { scan::clean(&home, &protected, &approved) })
                 .await;
             let _ = owner.update(cx, |this, cx| {
-                this.job = None;
+                let quit = matches!(
+                    this.job.take(),
+                    Some(Job::Clean {
+                        quit_on_finish: true
+                    })
+                );
                 if let Some(report) = &mut this.report {
                     report.items.retain(|i| !out.moved.contains(&i.path));
                     for item in &mut report.items {
@@ -418,7 +464,11 @@ impl Workspace {
                 this.state.record("清理", summary.clone());
                 this.message = Some(summary);
                 this.save(cx);
-                this.check(false, cx);
+                if quit {
+                    cx.quit();
+                } else {
+                    this.check(false, cx);
+                }
             });
         })
         .detach();

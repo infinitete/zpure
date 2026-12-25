@@ -41,7 +41,11 @@ impl Workspace {
         let Some(report) = &self.report else {
             let content = v_flex()
                 .gap_4()
-                .child(header(p, "清理审查", "扫描后可逐项查看路径和清理影响"))
+                .child(header(
+                    p,
+                    Page::Review.title(),
+                    "扫描后可逐项查看路径和清理影响",
+                ))
                 .child(
                     p.card()
                         .items_center()
@@ -88,7 +92,7 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, _, cx| this.start_scan(mode, cx)));
         let mut result = v_flex()
             .gap_4()
-            .child(header(p, "清理审查", detail).child(rescan))
+            .child(header(p, Page::Review.title(), detail).child(rescan))
             .child(self.review_summary(summary, p, cx));
         if !self.failures.is_empty() {
             result = result.child(
@@ -373,7 +377,7 @@ impl Workspace {
     fn approval_bar(&self, selected: scan::Totals, p: Palette, cx: &Context<Self>) -> Div {
         let count = selected.count;
         let size = bytes(selected.bytes);
-        let cleaning = matches!(self.job, Some(Job::Clean));
+        let cleaning = matches!(self.job, Some(Job::Clean { .. }));
         h_flex()
             .px_6()
             .py_3()

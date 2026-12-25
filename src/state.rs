@@ -73,6 +73,7 @@ impl Default for ScanSettings {
 #[serde(default)]
 pub struct State {
     pub guard: bool,
+    pub close_to_tray: bool,
     pub threshold_gb: u64,
     pub interval_min: u64,
     pub cooldown_h: u64,
@@ -90,6 +91,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             guard: true,
+            close_to_tray: true,
             threshold_gb: 15,
             interval_min: 30,
             cooldown_h: 6,
@@ -152,12 +154,12 @@ impl State {
     }
 
     pub fn is_low_space(&self, free: u64) -> bool {
-        free < self.threshold_gb * GB
+        free <= self.threshold_gb * GB
     }
 
     pub fn alert_body(&self, free: u64) -> String {
         format!(
-            "仅剩 {}，低于 {} GB 提醒线。打开 Zpurge 可检查磁盘占用。",
+            "主磁盘仅剩 {}，已触及 {} GB 提醒线。打开 Zpurge 可检查磁盘占用。",
             bytes(free),
             self.threshold_gb
         )
@@ -165,7 +167,7 @@ impl State {
 
     pub fn record_check(&mut self, free: u64) {
         let note = if self.is_low_space(free) {
-            "低于提醒线"
+            "已触及提醒线"
         } else {
             "空间充足"
         };
@@ -198,7 +200,8 @@ mod tests {
     #[test]
     fn alert_requires_low_space_and_respects_cooldown_and_pause() {
         let mut s = State::default();
-        assert!(!s.should_alert(15 * GB, 0));
+        assert!(!s.should_alert(15 * GB + 1, 0));
+        assert!(s.should_alert(15 * GB, 0));
         assert!(s.should_alert(14 * GB, 0));
         s.last_alert = Some(0);
         assert!(s.should_alert(14 * GB, -1));

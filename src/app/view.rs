@@ -169,13 +169,13 @@ fn ratio(value: u64, total: u64) -> f32 {
     value as f32 / total.max(1) as f32
 }
 
-const PAGES: [(Page, I, &str); 6] = [
-    (Page::Home, I::ChartPie, "概览"),
-    (Page::Review, I::ListChecks, "清理审查"),
-    (Page::Guard, I::ShieldCheck, "空间守护"),
-    (Page::Performance, I::Activity, "性能与网速"),
-    (Page::Engines, I::Sparkles, "AI 引擎"),
-    (Page::Settings, I::SlidersHorizontal, "设置"),
+const PAGES: [(Page, I); 6] = [
+    (Page::Home, I::ChartPie),
+    (Page::Review, I::ListChecks),
+    (Page::Guard, I::ShieldCheck),
+    (Page::Performance, I::Activity),
+    (Page::Engines, I::Sparkles),
+    (Page::Settings, I::SlidersHorizontal),
 ];
 
 impl Workspace {
@@ -209,7 +209,7 @@ impl Workspace {
                             .child(p.muted("磁盘空间管理").text_size(px(12.))),
                     ),
             )
-            .children(PAGES.iter().enumerate().map(|(n, &(page, icon, title))| {
+            .children(PAGES.iter().enumerate().map(|(n, &(page, icon))| {
                 let active = self.page == page;
                 h_flex()
                     .id(("nav", n))
@@ -222,7 +222,7 @@ impl Workspace {
                     .hover(|s| s.bg(p.text.opacity(0.055)))
                     .when(active, |s| s.bg(p.panel).font_weight(FontWeight::SEMIBOLD))
                     .child(symbol(icon, 18., if active { p.accent } else { p.dim }))
-                    .child(div().flex_1().child(title))
+                    .child(div().flex_1().child(page.title()))
                     .when(page == Page::Guard && self.state.guard, |el| {
                         el.child(div().size(px(7.)).rounded_full().bg(p.ok))
                     })
@@ -396,18 +396,14 @@ impl Workspace {
                     "主磁盘  {}   ·   总容量 {}   ·   {}",
                     d.mount.display(),
                     bytes(d.total),
-                    if self.state.guard {
-                        "守护中"
-                    } else {
-                        "守护已暂停"
-                    }
+                    guard::status_label(self.state.guard)
                 )
             },
         );
         v_flex()
             .gap_4()
             .child(
-                header(p, "概览", subtitle).child(
+                header(p, Page::Home.title(), subtitle).child(
                     Button::new("refresh")
                         .ghost()
                         .icon(I::RefreshCw)

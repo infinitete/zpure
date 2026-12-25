@@ -17,8 +17,12 @@ impl Workspace {
             .gap_4()
             .child(header(
                 p,
-                "空间守护",
-                "应用运行期间定时检查主磁盘，空间不足时发送系统通知",
+                Page::Guard.title(),
+                if self.stay_in_tray() {
+                    "关闭窗口后会留在系统托盘，守护开启时继续检查主磁盘"
+                } else {
+                    "应用运行期间定时检查主磁盘，空间不足时发送系统通知"
+                },
             ))
             .child(
                 p.card().gap_5().child(
@@ -44,16 +48,9 @@ impl Workspace {
                             v_flex()
                                 .flex_1()
                                 .gap_2()
-                                .child(
-                                    bold(if enabled {
-                                        "守护中"
-                                    } else {
-                                        "守护已暂停"
-                                    })
-                                    .text_size(px(21.)),
-                                )
+                                .child(bold(guard::status_label(enabled)).text_size(px(21.)))
                                 .child(p.muted(format!(
-                                    "每 {} 分钟检查一次，剩余不足 {} GB 时提醒",
+                                    "每 {} 分钟检查一次，剩余空间不超过 {} GB 时提醒",
                                     self.state.interval_min, self.state.threshold_gb
                                 )))
                                 .child(
@@ -61,17 +58,9 @@ impl Workspace {
                                         .gap_2()
                                         .child(
                                             Button::new("guard-toggle")
-                                                .label(if enabled {
-                                                    "暂停守护"
-                                                } else {
-                                                    "开启守护"
-                                                })
+                                                .label(guard::toggle_label(enabled))
                                                 .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.state.guard = !this.state.guard;
-                                                    if this.state.guard {
-                                                        this.check(true, cx);
-                                                    }
-                                                    this.save(cx);
+                                                    this.toggle_guard(cx)
                                                 })),
                                         )
                                         .child(
@@ -173,7 +162,7 @@ impl Workspace {
     pub(super) fn performance(&self, p: Palette) -> Div {
         let content = v_flex().gap_4().child(header(
             p,
-            "性能与网速",
+            Page::Performance.title(),
             "当前页面每秒采样 · 按进程名合并，展示内存占用前 15 项",
         ));
         let Some(stats) = &self.stats else {
@@ -256,7 +245,7 @@ impl Workspace {
             .on_click(cx.listener(|this, _, _, cx| this.detect_engines(cx)));
         let title = header(
             p,
-            "AI 引擎",
+            Page::Engines.title(),
             "扫描始终在本地完成。仅在审查页主动请求分析时调用所选工具。",
         );
         let details = p
@@ -374,7 +363,12 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let Some(target) = target else { return };
                     match setting {
-                        Number::Threshold => this.state.threshold_gb = target,
+                        Number::Threshold => {
+                            this.state.threshold_gb = target;
+                            if this.state.guard {
+                                this.check(true, cx);
+                            }
+                        }
                         Number::Interval => {
                             this.state.interval_min = target;
                             this.next_check = now() + this.state.interval_seconds();
@@ -469,6 +463,29 @@ impl Workspace {
             }))
     }
 
+    fn close_behavior(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let row = h_flex().gap_2().child(bold("关闭窗口时").flex_1());
+        if !self.tray_available {
+            return row.child(p.muted("系统托盘不可用，关闭窗口将退出应用"));
+        }
+        let options = [
+            ("stay-in-tray", "留在托盘", true),
+            ("exit-on-close", "退出应用", false),
+        ];
+        row.children(options.map(|(id, label, stay)| {
+            Button::new(id)
+                .label(label)
+                .small()
+                .when(self.state.close_to_tray == stay, |b| b.primary())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.state.close_to_tray != stay {
+                        this.state.close_to_tray = stay;
+                        this.save(cx);
+                    }
+                }))
+        }))
+    }
+
     pub(super) fn settings(&self, p: Palette, cx: &Context<Self>) -> Div {
         let themes = [
             (Appearance::System, "跟随系统"),
@@ -479,7 +496,7 @@ impl Workspace {
             .gap_4()
             .child(header(
                 p,
-                "设置",
+                Page::Settings.title(),
                 "更改自动保存在本机，调整扫描范围后需要重新扫描",
             ))
             .child(
@@ -502,6 +519,7 @@ impl Workspace {
                     ),
                 ),
             )
+            .child(p.card().child(self.close_behavior(p, cx)))
             .child(
                 p.card().child(bold("空间提醒与扫描")).children(
                     [

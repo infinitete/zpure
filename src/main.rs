@@ -6,11 +6,9 @@ mod guard;
 mod monitor;
 mod scan;
 mod state;
+mod tray;
 
 use anyhow::{Context, Result};
-use gpui_kit::{
-    AppContext as _, TaskExt as _, WindowBounds, WindowOptions, component::TitleBar, px, size,
-};
 
 fn main() -> Result<()> {
     let guard_only = match std::env::args_os()
@@ -39,33 +37,12 @@ fn main() -> Result<()> {
     if guard_only {
         return guard::run(&home, &config);
     }
-    let _lock = guard::acquire_for_window(&config)?;
+    let Some(_lock) = guard::acquire_for_window(&config)? else {
+        return Ok(());
+    };
     let state = state::State::load(&config)
         .with_context(|| format!("无法读取 {}，为保留保护名单，已停止启动", config.display()))?;
 
-    gpui_kit::application()
-        .with_assets(gpui_kit::assets::AllAssets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            gpui_kit::component::set_locale("zh-CN");
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
-            })
-            .detach();
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(None, size(px(1100.), px(776.)), cx)),
-                window_min_size: Some(size(px(920.), px(610.))),
-                app_id: Some("zpurge".into()),
-                ..TitleBar::window_options()
-            };
-            gpui_kit::open_window(options, cx, move |window, cx| {
-                window.set_window_title("Zpurge");
-                cx.new(|cx| app::Workspace::new(home, config, state, window, cx))
-            })
-            .detach_and_log_err(cx);
-            cx.activate(true);
-        });
+    app::desktop::run(home, config, state);
     Ok(())
 }
