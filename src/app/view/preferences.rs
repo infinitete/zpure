@@ -252,7 +252,7 @@ impl Workspace {
             .card()
             .child(bold("分析范围与权限"))
             .child(p.muted(
-                "请先安装并登录相应 CLI。检测只检查 PATH，不验证登录状态。分析会使用你的服务额度。",
+                "请先安装并登录相应 CLI。检测只查找可启动命令，不验证登录状态。分析会使用你的服务额度。",
             ))
             .child(p.muted(format!(
                 "仅发送前 {} 个可选项的类别、大小和距修改天数。建议不会改变勾选状态或执行清理。",
@@ -283,7 +283,10 @@ impl Workspace {
         let note = match engine {
             Engine::Local => "无需联网或登录，依据缓存规则、文件大小和路径判断",
             Engine::Codex => "codex exec · 使用只读沙箱，关闭网页搜索",
-            Engine::Claude => "claude · 禁用内置工具与外部 MCP 服务",
+            Engine::OpenCode => {
+                "opencode run · 独立服务与不调用工具的分析代理，禁用工具、MCP、插件、技能和搜索"
+            }
+            Engine::ZCode => "zcode -p · 计划模式，禁用内置工具及会话控制工具",
             Engine::WorkBuddy => "codebuddy · 关闭工具，仅返回分析文本",
         };
         let icon = if engine == Engine::Local {

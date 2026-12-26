@@ -225,6 +225,15 @@ mod tests {
     }
 
     #[test]
+    fn removed_claude_engine_loads_as_local_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        fs::write(&path, r#"{"engine":"Claude"}"#).unwrap();
+        let state = State::load(&path).unwrap();
+        assert_eq!(state.engine, Engine::Local);
+    }
+
+    #[test]
     fn scan_settings_keep_existing_flat_config_keys() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.json");
